@@ -1,0 +1,25 @@
+{
+  "name": "MSDE Capstone - IoT Pipeline",
+  "dockerComposeFile": ["../docker-compose.yml"],
+  "service": "dev",
+  "runServices": ["dev", "kafka", "sqlserver", "airflow", "grafana"],
+  "workspaceFolder": "/workspaces/capstone",
+  "shutdownAction": "stopCompose",
+  "hostRequirements": { "cpus": 4, "memory": "16gb", "storage": "32gb" },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-toolsai.jupyter",
+        "ms-mssql.mssql",
+        "redhat.vscode-yaml"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/usr/local/bin/python",
+        "python.testing.pytestEnabled": true,
+        "python.testing.pytestArgs": ["tests"]
+      }
+    }
+  }
+}

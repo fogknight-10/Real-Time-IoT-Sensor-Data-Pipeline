@@ -1,0 +1,6 @@
+# Extra tools for the dev container only (not installed in Airflow).
+pytest>=8.0
+jupyterlab>=4
+matplotlib>=3.8
+sqlglot>=25
+pyyaml>=6

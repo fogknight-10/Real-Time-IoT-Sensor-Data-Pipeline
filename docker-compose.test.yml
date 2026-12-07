@@ -1,0 +1,28 @@
+# Isolated check stack. Used only with:  --env-file .env.test  -p capstone-test
+# (scripts/check-clean-build.ps1 does this for you.)
+# Own containers (capstone-test-*), own volumes, own host ports, own test database (iot_capstone_test),
+# and Parquet storage in memory (tmpfs) instead of the project's data/ folder. The live stack is never touched.
+# Everything is deleted again with:  docker compose --env-file .env.test -p capstone-test down -v
+
+services:
+  dev:
+    restart: "no"
+    environment:
+      LAKE_ROOT: /test-data
+      SMOKE_WRITE_TESTS: "1"      # allows the write tests in scripts/smoke_test.py (only for databases ending in _test)
+      RUN_KAFKA_INTEGRATION: "1"  # tests/integration: real Kafka and the real Spark Kafka connector (temporary topics)
+    tmpfs:
+      - /test-data:mode=1777
+  airflow:
+    restart: "no"
+    environment:
+      LAKE_ROOT: /test-data
+      SMOKE_WRITE_TESTS: "1"
+    tmpfs:
+      - /test-data:mode=1777
+  kafka:
+    restart: "no"
+  sqlserver:
+    restart: "no"
+  grafana:
+    restart: "no"
