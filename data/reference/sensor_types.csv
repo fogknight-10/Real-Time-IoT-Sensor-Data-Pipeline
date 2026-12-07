@@ -1,0 +1,5 @@
+sensor_type,code,unit,min_value,max_value
+temperature,T,°C,-40,85
+humidity,H,%,0,100
+co2,C,ppm,0,5000
+power,P,W,0,5000

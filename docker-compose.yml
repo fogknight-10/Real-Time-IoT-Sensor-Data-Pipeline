@@ -1,0 +1,229 @@
+# MSDE capstone - Real-Time IoT Sensor Data Pipeline
+# One stack for everyone (Codespaces or Docker Desktop). Nothing is installed on the host.
+#   dev        VS Code workspace: Python 3.12, Java 17, PySpark (local mode), Great Expectations
+#   kafka      Apache Kafka (KRaft, single broker)
+#   sqlserver  SQL Server 2025 Developer (Linux container)
+#   airflow    Apache Airflow 3 (standalone mode, dev only)
+#   grafana    Grafana, reads SQL Server
+# Dev-only credentials below; never reuse them anywhere else.
+# Container and image names come from STACK_NAME (default "capstone"), e.g. capstone-kafka, capstone-dev.
+# The isolated check stack (docker-compose.test.yml + .env.test) uses STACK_NAME=capstone-test and never touches this one.
+
+x-pipeline-env: &pipeline-env
+  # The lake must have the SAME absolute path in every container that reads it: Spark's file
+  # sink records absolute file paths in its metadata, so a different mount path breaks readers.
+  LAKE_ROOT: ${LAKE_ROOT:-/workspaces/capstone/data/lake}
+  REFERENCE_DIR: ${REFERENCE_DIR:-/workspaces/capstone/data/reference}
+  EVENT_WATERMARK: ${EVENT_WATERMARK:-2 minutes}
+  TRIGGER_FILE_SINK: ${TRIGGER_FILE_SINK:-10 seconds}
+  TRIGGER_LATENCY_PATH: ${TRIGGER_LATENCY_PATH:-2 seconds}
+  DLQ_PAYLOAD_MAX_CHARS: ${DLQ_PAYLOAD_MAX_CHARS:-20000}
+  SERVING_ENABLED: ${SERVING_ENABLED:-true}
+  MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-10}
+  HEARTBEAT_STALE_SECONDS: ${HEARTBEAT_STALE_SECONDS:-25}
+  SIM_EVENTS_PER_SECOND: ${SIM_EVENTS_PER_SECOND:-1}
+  SIM_PCT_LATE: ${SIM_PCT_LATE:-2}
+  SIM_PCT_DUPLICATE: ${SIM_PCT_DUPLICATE:-1}
+  SIM_PCT_MALFORMED: ${SIM_PCT_MALFORMED:-1}
+  SIM_PCT_OUT_OF_RANGE: ${SIM_PCT_OUT_OF_RANGE:-1}
+  SIM_PCT_EXTRA_FIELD: ${SIM_PCT_EXTRA_FIELD:-0}
+  SIM_LATE_DELAY_SECONDS: ${SIM_LATE_DELAY_SECONDS:-180}
+  KAFKA_STARTING_OFFSETS: ${KAFKA_STARTING_OFFSETS:-earliest}
+  SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS:-4}
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  MSSQL_HOST: sqlserver
+  MSSQL_PORT: "1433"
+  MSSQL_DATABASE: ${MSSQL_DATABASE:-iot_capstone}
+  MSSQL_USER: sa
+  MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Capstone_Dev_2026}
+  GRAFANA_DB_USER: ${GRAFANA_DB_USER:-grafana_reader}
+  GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-Grafana_Dev_2026}
+  RAW_TOPIC: ${RAW_TOPIC:-iot.sensor.raw}
+  DLQ_TOPIC: ${DLQ_TOPIC:-iot.sensor.dlq}
+
+services:
+  dev:
+    container_name: ${STACK_NAME:-capstone}-dev
+    image: ${STACK_NAME:-capstone}-dev:latest
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    command: sleep infinity
+    restart: unless-stopped
+    working_dir: /workspaces/capstone
+    volumes:
+      - .:/workspaces/capstone:cached
+    environment:
+      <<: *pipeline-env
+    depends_on:
+      kafka:
+        condition: service_healthy
+      sqlserver:
+        condition: service_healthy
+
+  # The streaming job. Start it with:  docker compose --profile pipeline up -d pipeline
+  # Then confirm it with  docker compose --profile pipeline ps  (Up) and  docker compose logs pipeline --tail 50.
+  # Exit code 2 means a setting, file or image is wrong: read the message with  docker compose logs pipeline.
+  pipeline:
+    profiles: ["pipeline"]
+    container_name: ${STACK_NAME:-capstone}-pipeline
+    image: ${STACK_NAME:-capstone}-dev:latest
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    working_dir: /workspaces/capstone
+    # scripts/supervise.py restarts it up to 5 times after an unexpected or dependency failure (recovery KPI) but NOT after exit
+    # code 2 (setting, file or image problem such as E-CFG-006): that stops at once, `docker compose ps` shows Exited (2).
+    command: python scripts/supervise.py --max-restarts 5 --delay 5 -- python -m src.streaming.pipeline
+    restart: "no"
+    volumes:
+      - .:/workspaces/capstone:cached
+    environment:
+      <<: *pipeline-env
+    depends_on:
+      kafka:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+
+  # Consumer lag and component health (kafka, sql_server, streaming_job). Start it with:
+  #   docker compose --profile pipeline up -d monitor
+  # A failed check is recorded as "down" in SQL Server; the monitor itself keeps running.
+  monitor:
+    profiles: ["pipeline"]
+    container_name: ${STACK_NAME:-capstone}-monitor
+    image: ${STACK_NAME:-capstone}-dev:latest
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    working_dir: /workspaces/capstone
+    command: python scripts/monitor.py
+    restart: unless-stopped
+    volumes:
+      - .:/workspaces/capstone:cached
+    environment:
+      <<: *pipeline-env
+    depends_on:
+      kafka:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+
+  kafka:
+    container_name: ${STACK_NAME:-capstone}-kafka
+    image: apache/kafka:4.1.0
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_RETENTION_HOURS: 168   # 7 days, matches the approved raw-topic retention
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  sqlserver:
+    container_name: ${STACK_NAME:-capstone}-sqlserver
+    image: mcr.microsoft.com/mssql/server:2025-latest   # if the pull fails, use 2022-latest; nothing else changes
+    restart: unless-stopped
+    ports:
+      - "${SQLSERVER_PORT:-1433}:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Capstone_Dev_2026}
+    healthcheck:
+      # Port check only (the 2025 image may not ship sqlcmd). scripts/init_db.py waits for real logins.
+      test: ["CMD-SHELL", "timeout 3 bash -c '</dev/tcp/127.0.0.1/1433'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+
+  airflow:
+    container_name: ${STACK_NAME:-capstone}-airflow
+    image: ${STACK_NAME:-capstone}-airflow:latest
+    build:
+      context: .
+      dockerfile: airflow/Dockerfile
+    command: standalone          # api-server + scheduler + dag-processor in one container (dev only)
+    restart: unless-stopped
+    ports:
+      - "${AIRFLOW_PORT:-8080}:8080"
+    environment:
+      <<: *pipeline-env
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # no login screen; dev only
+    volumes:
+      - airflow-home:/opt/airflow
+      - ./src/airflow/dags:/opt/airflow/dags
+      - .:/opt/airflow/project
+      - .:/workspaces/capstone
+    depends_on:
+      kafka:
+        condition: service_healthy
+      sqlserver:
+        condition: service_healthy
+
+  # One-shot setup: creates data/, the iot_capstone database, the Grafana login and the Kafka topics.
+  # Safe to re-run; it exits when done, so "docker compose up -d" leaves everything ready to use.
+  init:
+    container_name: ${STACK_NAME:-capstone}-init
+    image: ${STACK_NAME:-capstone}-dev:latest
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    working_dir: /workspaces/capstone
+    command: ["bash", "-c", "mkdir -p data/lake data/sim_runs && chmod -R a+rwX data/lake data/sim_runs && python scripts/init_db.py && python scripts/create_topics.py"]
+    restart: "no"
+    volumes:
+      - .:/workspaces/capstone:cached
+    environment:
+      <<: *pipeline-env
+      PYTHONDONTWRITEBYTECODE: "1"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      sqlserver:
+        condition: service_healthy
+
+  grafana:
+    container_name: ${STACK_NAME:-capstone}-grafana
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GRAFANA_DB_USER: ${GRAFANA_DB_USER:-grafana_reader}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-Grafana_Dev_2026}
+      MSSQL_DATABASE: ${MSSQL_DATABASE:-iot_capstone}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+volumes:
+  kafka-data:
+  sqlserver-data:
+  airflow-home:
+  grafana-data:

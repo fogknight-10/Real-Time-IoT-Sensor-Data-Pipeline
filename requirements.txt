@@ -1,0 +1,10 @@
+# Pipeline libraries. Used by the dev container and the Airflow job virtualenv (Python 3.12, Java 17).
+pyspark[sql]==4.2.0
+pandas>=2.2,<3   # PySpark 4.2 warns that pandas 3 is not fully supported yet
+pyarrow>=18
+confluent-kafka>=2.4
+jsonschema>=4.20
+great-expectations>=1.24,<2
+sqlalchemy>=2.0
+pyodbc>=5.0
+python-dotenv>=1.0
