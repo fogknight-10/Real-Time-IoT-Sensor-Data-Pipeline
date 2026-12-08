@@ -1,4 +1,4 @@
-"""The SQL writer, tested with a recording fake connection (no SQL Server in the sandbox).
+"""The SQL writer, tested with a recording fake connection (no SQL Server in the unit-test environment).
 
 What this proves: the statements run in the right order inside one transaction, the aggregates only run when
 new facts were inserted, transient errors are retried and others are not, missing reference data is reported

@@ -1,6 +1,6 @@
 # Decision Log
 
-Real-Time IoT Sensor Data Pipeline, DEPI Wave 5, Team #1. Status date: 6 Dec 2026 (container v8.6). The team confirmed on 6 Dec 2026 that the build is as recorded in D39 to D44 and that no team approval is needed for any decision.
+Real-Time IoT Sensor Data Pipeline, DEPI Wave 5, Team #1. Status date: 7 Dec 2026 (container v8.6). The team confirmed on 6 Dec 2026 that the build is as recorded in D39 to D44 and that no team approval is needed for any decision.
 
 This log is the system of record for decisions. It replaces three numbering schemes that had grown apart (see section 5). Decisions D01 to D15 keep the baseline numbers. New decisions start at D16.
 
@@ -20,11 +20,11 @@ The baseline is changed first, then the code and the documents (baseline change 
 
 ## 2. Review of D01 to D15 (approved)
 
-| ID | Decision | Status in v7.4 | Note |
+| ID | Decision | Status | Note |
 |---|---|---|---|
 | D01 | Kafka, PySpark, Parquet, SQL Server, Airflow, Great Expectations, Grafana | Valid | Hadoop and a separate Spark service are not part of it (D30) |
 | D02 | Parquet data lake | Valid, built | Layout fixed by D24 |
-| D03 | Great Expectations on stored clean Parquet and SQL tables; Spark keeps per-event checks | Valid, per-event checks built | Suites are planned |
+| D03 | Great Expectations on stored clean Parquet and SQL tables; Spark keeps per-event checks | Valid, built | Suites built (D41) |
 | D04 | Grafana | Valid | Wireframes in `docs/design/06` |
 | D05 | Watermark 2 minutes; late events to a separate path, corrected by `gold_backfill` | Valid; mechanism D22, late rows reach the aggregates at once (D39) | Closed |
 | D06 | event_id is a producer UUID | Valid, built | Contract fixes it at 36 characters |
@@ -71,7 +71,7 @@ The baseline is changed first, then the code and the documents (baseline change 
 **Decision.** `ingest_ts` is the Kafka message timestamp; the topics use broker append time. An event is late when `ingest_ts - event_ts` is longer than the watermark (2 minutes). The watermark is one setting, `EVENT_WATERMARK`; it is also the deduplication window and the future aggregation watermark. `EVENT_MAX_AGE_SECONDS` is removed.
 **Why.** Architecture proposal I-2 and its "For Team" list already say this. Measuring against the wall clock made the same replayed event land in `clean` the first time and `late` the second. The Requirements document says the watermark changes only by pull request with test evidence, so there must be one setting, not two.
 **Consequence.** `create_topics.py` sets `message.timestamp.type=LogAppendTime` on the raw and DLQ topics, also on topics that already exist. This sharpens D05 (late events are classified by Kafka ingest time).
-**Review outcome (checked for performance and data consistency).** Keep. Measured on a single core in the sandbox: the full ordered validation costs about 22 microseconds per event, about 45,000 events per second; the 1,000 events/s peak uses about 2% of one core. Estimated de-duplication state: 500 to 1,000 events/s over a 2-minute window is 60,000 to 120,000 ids, a few megabytes. The rule is stateless and does not depend on how far behind the job is, so a backlog cannot turn on-time events into late ones. Two consistency rules were added: a duplicate that arrives after the watermark is classified late and is not de-duplicated in `clean`, so `gold_backfill` and the serving load must skip any late row whose `event_id` is already in the fact table (P-06); and a device whose clock is more than 2 minutes slow will always be late, which is the intended result.
+**Review outcome (checked for performance and data consistency).** Keep. Measured on a single core in the build environment: the full ordered validation costs about 22 microseconds per event, about 45,000 events per second; the 1,000 events/s peak uses about 2% of one core. Estimated de-duplication state: 500 to 1,000 events/s over a 2-minute window is 60,000 to 120,000 ids, a few megabytes. The rule is stateless and does not depend on how far behind the job is, so a backlog cannot turn on-time events into late ones. Two consistency rules were added: a duplicate that arrives after the watermark is classified late and is not de-duplicated in `clean`, so `gold_backfill` and the serving load must skip any late row whose `event_id` is already in the fact table (P-06); and a device whose clock is more than 2 minutes slow will always be late, which is the intended result.
 
 ### D23 De-duplication (closed and built; long-run check pending)
 **Decision.** `dropDuplicatesWithinWatermark(["event_id"])` on on-time events only. Late events are not de-duplicated; the serving `MERGE` on `event_id` (D29) removes any repeat.
@@ -158,7 +158,7 @@ Master IDs are those in this file. Section 5 maps the older labels.
 **Decision.** The streaming job writes to SQL Server from the driver with pyodbc, in `foreachBatch`, one transaction per micro-batch: stage the rows in a temporary table, insert the facts whose `event_id` is new (keeping the inserted rows with `OUTPUT`), then add only those rows to the 1-minute site and device aggregates (`reading_count`, `sum_value`, minimum and maximum; `avg_value` is computed). Late events are written the same way, flagged `is_late`, and set `last_corrected_at` on the window they correct.
 **Why.** Facts are inserted only if new and aggregates change only for inserted rows, so running a batch twice (a Spark retry) changes nothing. No JDBC driver and no change to the dev image are needed (pyodbc and the ODBC driver are already there), and there is no second stateful Spark aggregation or watermark to tune. This replaces the Spark JDBC route of D29 and the streaming windowed aggregation of D28; their decisions about what is stored (two 1-minute tables, `served_ts`, insert instead of `MERGE`) stand.
 **Consequence for D05.** Late events reach the aggregates immediately, not only when `gold_backfill` runs; the late layer is still kept separately.
-**Verification.** Tested with a recording stand-in (order of statements, retries, missing reference data) and with every statement parsed as T-SQL, and end to end from files. **Not run against a real SQL Server.** Run `python scripts/smoke_sql.py` once in the dev container; it checks the retry case on the real tables.
+**Verification.** Tested with a recording stand-in (order of statements, retries, missing reference data) and with every statement parsed as T-SQL, and end to end from files. Then run on the real stack in the full run of 6 and 7 Dec 2026; `python scripts/smoke_sql.py` checks the retry case on the real tables.
 
 ### D40 Dashboard as code (closed and built)
 **Decision.** The Grafana dashboard is generated (`grafana/build_dashboard.py`) and provisioned from `grafana/dashboards/`. It shows freshness per site, throughput, latency median and 95th percentile, rejected share, rejected events by reason, average value by site, events per minute, late events and corrected windows, and the latest rejected events. KPI thresholds are the Planning values. Consumer lag and uptime are measured by the monitor service (D43, D44).
@@ -190,7 +190,7 @@ Master IDs are those in this file. Section 5 maps the older labels.
 
 ### D41 Batch jobs and data quality (closed and built)
 **Decision.** `gold_backfill` replays the valid events of the lake (clean and late) through the same idempotent writer and then compares counts and sums with SQL Server. `compute_metrics` writes the daily counters to `ops.pipeline_metric` (raw rows, valid rows, late events, dead letters, duplicates dropped, extra fields dropped). `run_dq` runs Great Expectations on the clean and late layers (not null, unique, format, sets, units and ranges per sensor type, device site and sensor type, no event ahead of its ingest time) and five checks on the SQL tables, and writes `ops.dq_result`. Three Airflow DAGs run them from `/workspaces/capstone` (the path the lake was written from).
-**Verification.** Tested on a hand-made lake and with recording stand-ins. **Not run inside Airflow.**
+**Verification.** Tested on a hand-made lake and with recording stand-ins. Then run inside Airflow in the full run of 6 and 7 Dec 2026.
 
 ### D42 First run on the real stack (closed)
 **Decision.** Before the demo the team runs, in this order: `python scripts/init_db.py`, `python scripts/smoke_sql.py`, `docker compose --profile pipeline up -d pipeline`, the simulator, then `python scripts/reconcile_run.py` and `python scripts/run_dq.py`. Anything that fails is reported with its error code and fixed; the failure goes into the test report.
@@ -217,7 +217,7 @@ Master IDs are those in this file. Section 5 maps the older labels.
 2. *Batch cycle.* The DAG `iot_batch_cycle` runs `load_reference`, `gold_backfill`, `daily_metrics`, `data_quality` and a report. Every batch job, in every batch DAG, runs through `scripts/run_batch_job.py`, which passes the exit code on and records the run in a JSON file, a day summary and `ops.batch_job_run`. A failure while recording is a warning and never changes the job's result.
 **Why.** The team asked for the whole process to be automated and for the result of a run and of the batch jobs to be recorded for the capstone discussion. Airflow cannot control Docker, so it does not start the pipeline and monitor services: the first step checks that they run and prints the command when they do not. The streaming job stays a service (D32, D49), because a stream has no end that Airflow could mark as success or failure.
 **KPIs in the report.** The Planning values (freshness 15 s, latency median 5 s and 95th percentile 10 s, consumer lag 5 s, uptime 99%) plus throughput of at least 95% of the configured rate. Freshness is the longest gap between served rows of a site in the run window; uptime is the share of monitor checks that passed in the window.
-**Verification.** Unit tests with stand-ins for every step, the report and the recorder. **Not run on the real stack.** The first real report is the evidence; see `docs/testing/RUN_PROCEDURE.md`.
+**Verification.** Unit tests with stand-ins for every step, the report and the recorder. The real-stack run of 6 and 7 Dec 2026 passed; the run reports are the evidence (`docs/testing/RUN_PROCEDURE.md`).
 
 ### D51 Spark settings for one machine, and the first-real-run fixes (closed and built)
 **Decision.** (1) The streaming job sets `spark.sql.shuffle.partitions` from `SPARK_SHUFFLE_PARTITIONS` (default 4, at least 1); Spark's default of 200 gave 200 small tasks per stage in local mode and micro-batches of 5 to 12 s on a 2 s trigger. A stateful query keeps the value in its checkpoint, so a change reaches it only after `data/lake/_checkpoints` is removed. (2) `spark.ui.showConsoleProgress` is false, so the progress bar no longer breaks log lines. (3) `reconcile_run.py` converts the window bounds to the column's own timestamp type; the lake stores timestamps without a time zone and pyarrow cannot compare them with UTC bounds. (4) The simulator exits 0 when every event was delivered; it returned the number of events sent, which the command-line wrapper used as the exit code.
@@ -244,12 +244,12 @@ Priorities are the team's, from the review. Status after the build of 4 Dec. "An
 | P-02 | End-to-end run: simulator to lake, then `reconcile_run.py` | M | Run at 50, 500 and 1,000 events/s | Dev container | "ok" |
 | P-03 | Throughput, latency, small files, five queries in one local session | M | Measure in the benchmark iteration; record the container limits | Benchmark | "ok" |
 | P-04 | De-duplication state stays flat | M | Watch the state size during the 2-hour soak | Soak test | "ok" |
-| P-05 | Serving layer: DDL, writer, `served_ts` | **H** | Built as D39 | Build | **Built; run `smoke_sql.py` on the real stack** |
+| P-05 | Serving layer: DDL, writer, `served_ts` | **H** | Built as D39 | Build | **Built and run on the real stack** |
 | P-06 | Aggregation and `gold_backfill` rules | **H** | Replay from the lake through the idempotent writer (D39, D41) | Design | **Built** |
-| P-07 | Airflow DAGs and Great Expectations suites | **H** | Reference load, DQ validation, backfill, metrics (D41) | Build | **Built; not run inside Airflow** |
+| P-07 | Airflow DAGs and Great Expectations suites | **H** | Reference load, DQ validation, backfill, metrics (D41) | Build | **Built and run inside Airflow (full run, 6 and 7 Dec 2026)** |
 | P-08 | Uptime KPI (health check every 10 s, 99% over 2 h) | **H** | Monitor service writing `ops.health_check`; Grafana bar gauge (D44) | Build | **Built; measure in the 2-hour soak** |
 | P-09 | Error-log retention | M | Newest 50 files or 30 days | Small build | **Done in v7.5** (D35) |
-| P-10 | Consumer lag KPI measurement | **H** | Monitor service reads the committed checkpoint and Kafka offsets (D43) | Build | **Built; verify against live Kafka** |
+| P-10 | Consumer lag KPI measurement | **H** | Monitor service reads the committed checkpoint and Kafka offsets (D43) | Build | **Built; checked in the full run (6 and 7 Dec 2026)** |
 | P-11 | Site names and regions (placeholders) | L | Replace with real names if the team defines any | Team | Open (low): placeholders `Site 01` to `Site 05`, region `Demo` |
 | P-12 | Baseline section 13 KPI table | M | Paste the Planning table word for word | Document | Done: Baseline v1.1 (6 Dec 2026) |
 | P-13 | Approval of D21, D22, D28 and the D05 wording | L | One short meeting; record the date and the role (D38) | Team | Closed: no team approval is needed (6 Dec 2026) |
