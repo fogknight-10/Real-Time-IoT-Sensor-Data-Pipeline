@@ -1,6 +1,6 @@
 # Sequence diagram: one event from device to dashboard
 
-The KPI is "Kafka ingest time to served time": 95th percentile at most 10 seconds, median at most 5 seconds. The SQL steps are built and tested with a recording stand-in for SQL Server; run `scripts/smoke_sql.py` on the real stack to confirm them.
+The KPI is "Kafka ingest time to served time": 95th percentile at most 10 seconds, median at most 5 seconds. The SQL steps were tested with a recording stand-in for SQL Server and confirmed on the real stack (`scripts/smoke_sql.py`, the full run).
 
 ```mermaid
 sequenceDiagram

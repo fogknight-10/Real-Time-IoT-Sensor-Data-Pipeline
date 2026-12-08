@@ -28,7 +28,7 @@ def test_preflight_passes_when_every_class_loads(spark):
 
 
 def test_preflight_names_every_missing_class_and_exits_with_2(spark):
-    """This sandbox has no Kafka jars, exactly like the v8.1 image: the preflight must refuse to start."""
+    """The unit-test environment has no Kafka jars, exactly like the v8.1 image: the preflight must refuse to start."""
     with pytest.raises(ConfigError) as err:
         preflight_kafka_connector(spark, ("java.lang.String", "org.apache.spark.kafka010.KafkaConfigUpdater", "no.such.Thing"))
     assert err.value.code == "E-CFG-006" and err.value.exit_code == 2

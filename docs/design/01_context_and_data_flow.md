@@ -16,7 +16,7 @@ flowchart LR
 
 ## Level 1: data flow
 
-Stores are written with two vertical bars. All processes shown are implemented in the container; the parts that need SQL Server, Airflow or Grafana were tested with stand-ins and must be run once on the real stack (`scripts/smoke_sql.py`).
+Stores are written with two vertical bars. All processes shown are implemented in the container; the parts that need SQL Server, Airflow or Grafana were first tested with stand-ins and then run on the real stack (`scripts/smoke_sql.py`, the full run).
 
 ```mermaid
 flowchart TD

@@ -74,7 +74,6 @@ Every batch job in every batch DAG runs through `scripts/run_batch_job.py`, whic
 
 A problem while recording (SQL down, folder not writable) is a warning. It never turns a good job into a failed one.
 
-## What this has not shown yet
+## What the first runs showed
 
-The automation was tested with stand-ins (fake Kafka, fake SQL Server, hand-made lake). It has not been run on the real stack.
-The first real run produces the first real report; run the trial (`--duration 60 --rate 100`) before the full 5 minutes.
+The automation was tested with stand-ins (fake Kafka, fake SQL Server, hand-made lake) and then run on the real stack: the Airflow full run passed on 6 and 7 Dec 2026. Run the trial (`--duration 60 --rate 100`) before the full 5 minutes.

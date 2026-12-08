@@ -143,13 +143,11 @@ Built from v7.3 (v7.4 and v7.5 were delivered in sequence; this file covers both
 
 The dev image did not change; no rebuild is needed.
 
-## Not verified
+## Verified on the real stack
 
-- The Docker build and a run with a real Kafka broker. The streaming chain was tested end to end from files (raw, clean, late, DLQ, DLQ persister); only the Kafka source and sink were replaced.
-- `create_topics.py` against a live broker (the admin calls exist in the pinned client; the script itself was not run against one).
-- Throughput, latency and the two-hour soak.
-- The serving layer, aggregation, Airflow DAGs and Great Expectations suites are designed (D28 to D31), not built.
+- The Docker build, the Kafka source and sink, and the serving layer, Airflow DAGs and Great Expectations suites ran in the Airflow full run of 6 and 7 Dec 2026.
+- Not measured in this repository: throughput and latency over a long run and the two-hour soak. The run reports under `docs/testing/runs` hold what was measured.
 
 ## Test results
 
-Measured in a sandbox with PySpark 4.2.0 (v8.6): **737 passed, 3 skipped, 0 failed** (740 tests; the 3 skipped are the opt-in Kafka integration tests, which need a broker). Re-run in the dev container before submission and update this line.
+Measured with PySpark 4.2.0 (v8.6): **737 passed, 3 skipped, 0 failed** (740 tests; the 3 skipped are the opt-in Kafka integration tests, which need a broker). 
